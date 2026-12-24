@@ -188,3 +188,29 @@ fn broker_request_preserves_full_challenge_and_rejects_other_namespaces() {
     request[8..16].fill(0);
     assert!(authorization_challenge(&request).is_err());
 }
+
+#[test]
+fn software_gatekeeper_handle_is_distinguished_from_hardware() {
+    let mut sw_handle = vec![0u8; SOFTWARE_HANDLE_SIZE];
+    sw_handle[..8].copy_from_slice(SOFTWARE_HANDLE_MAGIC);
+    let sw = Credential {
+        uid: UID,
+        sid: 123,
+        handle: sw_handle,
+    };
+    assert!(sw.is_software_handle());
+
+    let hw = Credential {
+        uid: UID,
+        sid: 123,
+        handle: vec![0x5a; 58],
+    };
+    assert!(!hw.is_software_handle());
+
+    let short = Credential {
+        uid: UID,
+        sid: 123,
+        handle: SOFTWARE_HANDLE_MAGIC.to_vec(),
+    };
+    assert!(!short.is_software_handle());
+}

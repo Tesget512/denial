@@ -223,14 +223,24 @@ impl PinStore {
         Ok(length)
     }
 
-    /// Enrolls `pin`, just proven against a record that keeps its own hash,
-    /// with the phone's PIN provider, and keeps the provider's record in its
-    /// place. The old record stays when anything fails.
+    /// Enrolls `pin`, just proven against a host hash or a legacy software
+    /// Gatekeeper (`PWGK1`) handle, with the phone's active PIN provider, and
+    /// keeps the new provider's record in its place. The old record stays when
+    /// anything fails.
     fn move_to_provider(&self, pin: &[u8]) {
         let moved = (|| -> io::Result<u32> {
             let _change = self.change_lock()?;
             let record = self.load_record()?;
-            if !record.is_some_and(|record| record.native.is_none() && record.enabled) {
+            let migratable = record.is_some_and(|record| {
+                record.enabled
+                    && (record.native.is_none()
+                        || (gatekeeper::hardware()
+                            && record
+                                .native
+                                .as_ref()
+                                .is_some_and(gatekeeper::Credential::is_software_handle)))
+            });
+            if !migratable {
                 return Err(io::ErrorKind::AlreadyExists.into());
             }
             let credential = gatekeeper::enroll(None, &[], pin).map_err(io::Error::other)?;
@@ -271,7 +281,18 @@ impl PinStore {
             return Ok(json!({"event": "invalid-pin"}));
         }
         let credential = record.native.as_ref().ok_or_else(invalid_record)?;
-        match gatekeeper::enroll(Some(credential), current, desired) {
+        let enroll_result = if gatekeeper::hardware() && credential.is_software_handle() {
+            match gatekeeper::verify(credential, current, 0) {
+                Ok(mut token) => {
+                    erase_bytes(&mut token);
+                    gatekeeper::enroll(None, &[], desired)
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            gatekeeper::enroll(Some(credential), current, desired)
+        };
+        match enroll_result {
             Ok(replacement) => Ok(
                 json!({"event": "saved", "length": self.save_credential(desired.len() as u32, &replacement)?}),
             ),
@@ -409,7 +430,13 @@ pub(super) fn authenticate(
         return BackendResult::Cancelled;
     };
     let matched = record.verify(response.as_bytes());
-    if matched && record.native.is_none() && gatekeeper::enabled() {
+    let should_migrate = (record.native.is_none() && gatekeeper::enabled())
+        || (gatekeeper::hardware()
+            && record
+                .native
+                .as_ref()
+                .is_some_and(gatekeeper::Credential::is_software_handle));
+    if matched && should_migrate {
         if let Some(store) = store {
             store.move_to_provider(response.as_bytes());
         }
@@ -658,9 +685,15 @@ fn status_event(store: &PinStore) -> Value {
             "length": record.as_ref().filter(|record| record.enabled).map_or(0, |record| record.length()),
             "requires_current_pin": false,
             // Fingers are added through Denial's root session, which proves
-            // the PIN to the reader.
+            // the PIN to the reader. A legacy software PWGK1 handle cannot
+            // sign a hardware HAT until migrated or reset.
             "fingerprint_authorization": gatekeeper::hardware()
-                && record.as_ref().is_some_and(|record| record.native.is_some()),
+                && record.as_ref().is_some_and(|record| {
+                    record
+                        .native
+                        .as_ref()
+                        .is_some_and(|credential| !credential.is_software_handle())
+                }),
         }),
         Err(error) => {
             eprintln!("lock PIN record: {error}");

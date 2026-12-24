@@ -15,6 +15,11 @@ const HANDLE_MAX: usize = 4096;
 const HARDWARE_SOCKET: &str = "/run/gatekeeper/worker.sock";
 /// Phonewave's software provider, root's, for phones without hardware one.
 const SOFTWARE_SOCKET: &str = "/run/gatekeeper/software.sock";
+/// Software Gatekeeper (phonewave-gatekeeper) produces 56-byte handles
+/// prefixed with this magic; hardware TEE Gatekeepers (e.g. QSEECOM 58-byte)
+/// reject them as invalid input.
+const SOFTWARE_HANDLE_MAGIC: &[u8; 8] = b"PWGK1\0\0\0";
+const SOFTWARE_HANDLE_SIZE: usize = 56;
 const ENROLL_DIRECTORY: &str = "/run/fingerprint-enroll";
 const ENROLL_SOCKET: &str = "/run/fingerprint-enroll/enroll.sock";
 const LIMIT: Duration = Duration::from_secs(25);
@@ -102,6 +107,12 @@ impl Credential {
     }
     pub(super) fn encode(&self) -> Value {
         json!({"uid": self.uid, "secure_user_id": self.sid, "handle": self.handle})
+    }
+    /// True when this credential was enrolled by Phonewave's software
+    /// Gatekeeper (`software.sock`) rather than a hardware TEE provider.
+    pub(super) fn is_software_handle(&self) -> bool {
+        self.handle.len() == SOFTWARE_HANDLE_SIZE
+            && self.handle.starts_with(SOFTWARE_HANDLE_MAGIC)
     }
 }
 
@@ -303,6 +314,10 @@ pub(super) fn verify(
     password: &[u8],
     challenge: u64,
 ) -> Result<Vec<u8>, Failure> {
+    if current.is_software_handle() && listening(SOFTWARE_SOCKET) {
+        return call_at(SOFTWARE_SOCKET, 3, Some(current), challenge, password, &[])
+            .map(|(_, data)| data);
+    }
     call(3, Some(current), challenge, password, &[]).map(|(_, data)| data)
 }
 

@@ -400,6 +400,14 @@ impl Dispatch<DenialFingerprintSessionV1, ()> for RuntimeState {
         if state.fingerprint.resource.as_ref() == Some(resource) {
             state.fingerprint.session.stop(StopReason::Revoked);
             state.fingerprint.resource = None;
+            // Release exclusive /dev/fp_illumination promptly when no contact
+            // remains active so the next enrollment stage does not hit -EBUSY.
+            if state.fingerprint.session.contact.is_none() {
+                state.fingerprint.illumination_restore = None;
+                state.fingerprint.hbm = None;
+                state.fingerprint.illumination_fd = None;
+                state.fingerprint.prepared = false;
+            }
         }
     }
 }

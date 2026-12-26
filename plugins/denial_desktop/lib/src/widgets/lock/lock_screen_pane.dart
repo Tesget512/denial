@@ -955,6 +955,7 @@ class _LiveLockStatusIcons extends ConsumerWidget {
       );
     }
     final battery = ref.watch(batteryProvider);
+    final frontCamera = ref.watch(frontCameraProvider);
     return _LockStatusIcons(
       power: ShellPowerStatus(
         state: battery.charging
@@ -977,6 +978,7 @@ class _LiveLockStatusIcons extends ConsumerWidget {
       cpu: LoadSeries.empty,
       gpus: const <GpuLoad>[],
       desktop: false,
+      frontCamera: frontCamera,
     );
   }
 }

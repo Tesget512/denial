@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:denial_flutter_sdk/controls.dart'
     show TrimmedEllipsisSpan, TrimmedEllipsisText;
+import 'package:denial_flutter_sdk/environment.dart' show frontCameraProvider;
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/input.dart';
 import 'package:denial_flutter_sdk/models.dart';

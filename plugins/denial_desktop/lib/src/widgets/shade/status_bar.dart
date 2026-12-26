@@ -10,6 +10,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:motor/motor.dart' as motor;
 
+import 'package:denial_flutter_sdk/environment.dart'
+    show FrontCamera, frontCameraProvider;
 import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/rendering.dart';
@@ -29,19 +31,47 @@ import 'status_glyphs.dart';
 /// The status row's geometry and its path into the shade header, shared by
 /// [ShadeStatusBar] and [ShadeHeaderStatusLayer].
 class _StatusGeometry {
-  _StatusGeometry.of(BuildContext context)
+  _StatusGeometry.of(BuildContext context, [FrontCamera? camera])
     : this._(
         topPadding: MediaQuery.paddingOf(context).top,
         size: MediaQuery.sizeOf(context),
+        camera: camera,
       );
 
-  _StatusGeometry._({required this.topPadding, required Size size})
-    : referenceScale = colorOsShadeScaleForViewport(size),
-      headerRoom = ShadeHeaderClock.roomFor(
-        size.width,
-        scale: colorOsShadeScaleForViewport(size),
-        columns: shadeHasColumns(size),
-      );
+  _StatusGeometry._({
+    required this.topPadding,
+    required Size size,
+    FrontCamera? camera,
+  }) : referenceScale = colorOsShadeScaleForViewport(size),
+       headerRoom = ShadeHeaderClock.roomFor(
+         size.width,
+         scale: colorOsShadeScaleForViewport(size),
+         columns: shadeHasColumns(size),
+       ),
+       collapsedLeftInset = math.max(
+         collapsedHorizontalInset,
+         camera?.cornerCutoutClearance(size).left ?? 0.0,
+       ),
+       collapsedRightInset = math.max(
+         collapsedHorizontalInset,
+         camera?.cornerCutoutClearance(size).right ?? 0.0,
+       ),
+       collapsedTop = _collapsedTopFor(topPadding, size, camera);
+
+  static double _collapsedTopFor(
+    double topPadding,
+    Size size,
+    FrontCamera? camera,
+  ) {
+    final centerY = camera?.statusBarCenterY(size);
+    if (centerY == null) return topPadding + 10;
+    final maxTop =
+        topPadding +
+        ReferenceShellMetrics.statusBarHeight -
+        collapsedHeight / 2 -
+        8.0;
+    return (centerY - collapsedHeight / 2).clamp(topPadding, maxTop).toDouble();
+  }
 
   final double topPadding;
   final double referenceScale;
@@ -49,9 +79,18 @@ class _StatusGeometry {
   /// The width the grown clock and the date may take in the open shade.
   final double headerRoom;
 
+  final double collapsedLeftInset;
+  final double collapsedRightInset;
+  final double collapsedTop;
+
   static const double collapsedHorizontalInset = 20;
 
-  double get collapsedTop => topPadding + 10;
+  double collapsedStartInset(TextDirection direction) =>
+      direction == TextDirection.ltr ? collapsedLeftInset : collapsedRightInset;
+
+  double collapsedEndInset(TextDirection direction) =>
+      direction == TextDirection.ltr ? collapsedRightInset : collapsedLeftInset;
+
   static const collapsedHeight = ReferenceShellMetrics.statusBarHeight - 18;
   double get expandedTop => math.max(40 * referenceScale, topPadding);
   double get expandedHeight => 18 * referenceScale;
@@ -76,15 +115,17 @@ class _StatusGeometry {
       ShadeHeaderClock.dateGap;
 
   /// The closed bar's strip; the open shade's header row reaches lower.
-  double get closedHitHeight =>
-      topPadding + ReferenceShellMetrics.statusBarHeight;
+  double get closedHitHeight => math.max(
+    topPadding + ReferenceShellMetrics.statusBarHeight,
+    collapsedTop + collapsedHeight,
+  );
   double get openHitHeight =>
       math.max(closedHitHeight, expandedTop + expandedHeight);
 
   Offset clusterTranslation(double fraction, TextDirection direction) {
     final sign = direction == TextDirection.ltr ? 1.0 : -1.0;
     return Offset(
-      -sign * (expandedClusterInset - collapsedHorizontalInset) * fraction,
+      -sign * (expandedClusterInset - collapsedEndInset(direction)) * fraction,
       (expandedCenterY - collapsedCenterY) * fraction,
     );
   }
@@ -92,7 +133,7 @@ class _StatusGeometry {
   Offset clockTranslation(double fraction, TextDirection direction) {
     final sign = direction == TextDirection.ltr ? 1.0 : -1.0;
     return Offset(
-      sign * (expandedClockInset - collapsedHorizontalInset) * fraction,
+      sign * (expandedClockInset - collapsedStartInset(direction)) * fraction,
       (clockEndTop - clockStartTop) * fraction,
     );
   }
@@ -100,7 +141,7 @@ class _StatusGeometry {
   Offset dateTranslation(double fraction, TextDirection direction) {
     final sign = direction == TextDirection.ltr ? 1.0 : -1.0;
     return Offset(
-      sign * (expandedClockInset - collapsedHorizontalInset) * fraction,
+      sign * (expandedClockInset - collapsedStartInset(direction)) * fraction,
       (dateEndTop - dateStartTop) * fraction,
     );
   }
@@ -110,10 +151,20 @@ class _StatusGeometry {
       other is _StatusGeometry &&
       other.topPadding == topPadding &&
       other.referenceScale == referenceScale &&
-      other.headerRoom == headerRoom;
+      other.headerRoom == headerRoom &&
+      other.collapsedLeftInset == collapsedLeftInset &&
+      other.collapsedRightInset == collapsedRightInset &&
+      other.collapsedTop == collapsedTop;
 
   @override
-  int get hashCode => Object.hash(topPadding, referenceScale, headerRoom);
+  int get hashCode => Object.hash(
+    topPadding,
+    referenceScale,
+    headerRoom,
+    collapsedLeftInset,
+    collapsedRightInset,
+    collapsedTop,
+  );
 }
 
 /// How far the clock and the marks of the closed status bar reach in from their
@@ -127,24 +178,30 @@ final statusBarReachProvider = Provider<ValueNotifier<StatusBarReach>>((ref) {
 });
 
 /// The line across the screen that the closed status bar's row is on.
-Rect statusBarLine(BuildContext context) => Rect.fromLTWH(
-  0,
-  _StatusGeometry.of(context).collapsedTop,
-  MediaQuery.sizeOf(context).width,
-  _StatusGeometry.collapsedHeight,
-);
+Rect statusBarLine(BuildContext context, [FrontCamera? camera]) =>
+    Rect.fromLTWH(
+      0,
+      _StatusGeometry.of(context, camera).collapsedTop,
+      MediaQuery.sizeOf(context).width,
+      _StatusGeometry.collapsedHeight,
+    );
 
 /// The part of [statusBarLine] between the clock and the marks.
-Rect statusBarRoom(BuildContext context, StatusBarReach reach) {
-  const inset = _StatusGeometry.collapsedHorizontalInset;
-  final line = statusBarLine(context);
+Rect statusBarRoom(
+  BuildContext context,
+  StatusBarReach reach, [
+  FrontCamera? camera,
+]) {
+  final geometry = _StatusGeometry.of(context, camera);
+  final line = statusBarLine(context, camera);
   final (left, right) = Directionality.of(context) == TextDirection.ltr
       ? (reach.clock, reach.marks)
       : (reach.marks, reach.clock);
+  final startEdge = line.left + geometry.collapsedLeftInset + left;
   return Rect.fromLTRB(
-    line.left + inset + left,
+    startEdge,
     line.top,
-    math.max(line.left + inset + left, line.right - inset - right),
+    math.max(startEdge, line.right - geometry.collapsedRightInset - right),
     line.bottom,
   );
 }
@@ -319,7 +376,9 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
     final controller = ref.read(referenceShellProvider.notifier);
     final fallback = _statusForeground(context, ref);
     final sampledInks = ref.read(_statusSampledInksProvider);
-    final geometry = _StatusGeometry.of(context);
+    final camera = ref.watch(frontCameraProvider);
+    final geometry = _StatusGeometry.of(context, camera);
+    final direction = Directionality.of(context);
     final screenSize = MediaQuery.sizeOf(context);
     _screenHeight = screenSize.height;
     _coveredHeight = geometry.collapsedTop + _StatusGeometry.collapsedHeight;
@@ -339,17 +398,21 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
     final textScale = MediaQuery.textScalerOf(context)
         .scale(1.0)
         .clamp(1.0, 1.5);
-    final sampleInset = math.max(
+    final startSampleInset = math.max(
       0.0,
-      _StatusGeometry.collapsedHorizontalInset - 6.0,
+      geometry.collapsedStartInset(direction) - 6.0,
+    );
+    final endSampleInset = math.max(
+      0.0,
+      geometry.collapsedEndInset(direction) - 6.0,
     );
     final clockSampleWidth = math.min(
       104.0 * textScale,
-      math.max(1.0, screenSize.width * 0.36 - sampleInset),
+      math.max(1.0, screenSize.width * 0.36 - startSampleInset),
     );
     final clusterSampleWidth = math.min(
       192.0 * textScale,
-      math.max(1.0, screenSize.width * 0.54 - sampleInset),
+      math.max(1.0, screenSize.width * 0.54 - endSampleInset),
     );
     final sampling = !hidden && !_shadeActive && !locked;
 
@@ -435,7 +498,7 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
             ),
             if (sampling) ...[
               PositionedDirectional(
-                start: sampleInset,
+                start: startSampleInset,
                 top: geometry.topPadding,
                 width: clockSampleWidth,
                 height: ReferenceShellMetrics.statusBarHeight,
@@ -456,7 +519,7 @@ class _ShadeStatusBarState extends ConsumerState<ShadeStatusBar> {
                 ),
               ),
               PositionedDirectional(
-                end: sampleInset,
+                end: endSampleInset,
                 top: geometry.topPadding,
                 width: clusterSampleWidth,
                 height: ReferenceShellMetrics.statusBarHeight,
@@ -555,6 +618,7 @@ class _SampledStatusRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final direction = Directionality.of(context);
     return ValueListenableBuilder<_StatusSampledInks>(
       valueListenable: sampledInks,
       builder: (context, sampled, _) => Stack(
@@ -563,8 +627,8 @@ class _SampledStatusRow extends StatelessWidget {
         children: [
           Positioned(
             top: geometry.collapsedTop,
-            left: _StatusGeometry.collapsedHorizontalInset,
-            right: _StatusGeometry.collapsedHorizontalInset,
+            left: geometry.collapsedLeftInset,
+            right: geometry.collapsedRightInset,
             height: _StatusGeometry.collapsedHeight,
             child: Row(
               children: [
@@ -583,7 +647,7 @@ class _SampledStatusRow extends StatelessWidget {
             ),
           ),
           PositionedDirectional(
-            start: _StatusGeometry.collapsedHorizontalInset,
+            start: geometry.collapsedStartInset(direction),
             top: geometry.clockStartTop,
             child: _WidthReporter(
               onWidth: (width) =>
@@ -764,7 +828,8 @@ class _ShadeHeaderStatusLayerState
     final sampledInks = ref.read(_statusSampledInksProvider);
     final panelText = context.shellColors.panelText;
     final dateColor = context.shellColors.textSecondary;
-    final geometry = _StatusGeometry.of(context);
+    final camera = ref.watch(frontCameraProvider);
+    final geometry = _StatusGeometry.of(context, camera);
     final direction = Directionality.of(context);
     if (_geometry != geometry || _direction != direction) {
       _geometry = geometry;
@@ -786,8 +851,8 @@ class _ShadeHeaderStatusLayerState
                     children: [
                       Positioned(
                         top: geometry.collapsedTop,
-                        left: _StatusGeometry.collapsedHorizontalInset,
-                        right: _StatusGeometry.collapsedHorizontalInset,
+                        left: geometry.collapsedLeftInset,
+                        right: geometry.collapsedRightInset,
                         height: _StatusGeometry.collapsedHeight,
                         child: CompositedTranslation(
                           translation: _clusterOffset,
@@ -806,7 +871,7 @@ class _ShadeHeaderStatusLayerState
                         ),
                       ),
                       PositionedDirectional(
-                        start: _StatusGeometry.collapsedHorizontalInset,
+                        start: geometry.collapsedStartInset(direction),
                         top: geometry.clockStartTop,
                         width: geometry.headerRoom,
                         height: ShadeHeaderClock.fontSize,
@@ -831,7 +896,7 @@ class _ShadeHeaderStatusLayerState
                         ),
                       ),
                       PositionedDirectional(
-                        start: _StatusGeometry.collapsedHorizontalInset,
+                        start: geometry.collapsedStartInset(direction),
                         top: geometry.dateStartTop,
                         width: geometry.headerRoom,
                         height: ShadeHeaderClock.dateFontSize,

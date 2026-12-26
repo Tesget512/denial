@@ -144,12 +144,14 @@ class _LockStatusIcons extends StatelessWidget {
     required this.cpu,
     required this.gpus,
     required this.desktop,
+    this.frontCamera,
   });
 
   final ShellPowerStatus power;
   final LoadSeries cpu;
   final List<GpuLoad> gpus;
   final bool desktop;
+  final FrontCamera? frontCamera;
 
   @override
   Widget build(BuildContext context) {
@@ -161,12 +163,30 @@ class _LockStatusIcons extends StatelessWidget {
         child: _DesktopLockStatusBar(cpu: cpu, gpus: gpus),
       );
     }
+    final screen = MediaQuery.sizeOf(context);
+    final cutout =
+        frontCamera?.cornerCutoutClearance(screen) ?? (left: 0.0, right: 0.0);
+    final cameraCenterY = frontCamera?.statusBarCenterY(screen);
+    const alignedRowHeight = ReferenceShellMetrics.statusBarHeight - 18;
+    final alignedTop = cameraCenterY == null
+        ? math.max(22.0, topPadding + 18.0)
+        : (cameraCenterY - alignedRowHeight / 2)
+              .clamp(
+                topPadding,
+                topPadding +
+                    ReferenceShellMetrics.statusBarHeight -
+                    alignedRowHeight / 2 -
+                    8.0,
+              )
+              .toDouble();
     // The operator sits opposite the icons, as far in from the left edge as
-    // the battery is from the right.
+    // the battery is from the right, clearing any corner punch-hole camera
+    // and aligning vertically with the cutout center when present.
     return Positioned(
-      top: math.max(22.0, topPadding + 18.0),
-      left: 28,
-      right: 28,
+      top: alignedTop,
+      height: cameraCenterY == null ? null : alignedRowHeight,
+      left: math.max(28.0, cutout.left),
+      right: math.max(28.0, cutout.right),
       child: Opacity(
         opacity: 0.92,
         child: Row(
